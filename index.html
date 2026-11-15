@@ -56,7 +56,7 @@
         </div>
         <div class="modal-body">
           <div class="modal-image-wrapper text-center mb-4">
-            <img id="modal-item-image" src="" alt="" loading="lazy">
+            <img id="modal-item-image" src="" alt="" loading="lazy" onerror="if (this.getAttribute('src')) { this.onerror=null; this.src=fallbackImage; }">
           </div>
           <p id="modal-item-meta" class="modal-meta mb-3"></p>
           <p id="modal-item-description" class="modal-description mb-0"></p>
@@ -67,7 +67,12 @@
 
   <script>
     var apiLink = 'https://minecraft-api.vercel.app/api/items';
+    // Saved copy of the same item list, used when the API is down or slow.
+    var backupLink = 'data/items.json';
+    var apiTimeoutMs = 6000;
     var maxItemsLimit = 1179;
+    // Shown in place of any item icon that fails to load.
+    var fallbackImage = 'assets/favicon.svg';
 
     var itemsGrid = document.getElementById('items');
     var statusText = document.getElementById('status');
@@ -89,7 +94,7 @@
         <article class="col item-entry">
           <div class="item-card card h-100 p-4 d-flex flex-column" data-item-id="${item.namespacedId}">
             <div class="item-image-wrapper mb-4">
-              <img class="item-image" src="${item.image}" alt="${item.name}" loading="lazy">
+              <img class="item-image" src="${item.image}" alt="${item.name}" loading="lazy" onerror="this.onerror=null;this.src=fallbackImage">
             </div>
             <h2 class="item-name text-uppercase text-truncate" title="${item.name}">${item.name}</h2>
             <p class="item-meta mb-2">ID: ${item.namespacedId}</p>
@@ -185,7 +190,7 @@
     function makeFamilyIcon(image, label) {
       var safeLabel = cleanLabel(label);
       if (image) {
-        return `<span class="family-button__icon"><img src="${image}" alt="${safeLabel}"></span>`;
+        return `<span class="family-button__icon"><img src="${image}" alt="${safeLabel}" onerror="this.onerror=null;this.src=fallbackImage"></span>`;
       }
       return '<span class="family-button__icon family-button__icon--fallback">?</span>';
     }
@@ -303,16 +308,32 @@
       }
     }
 
+    async function fetchJson(url, timeoutMs) {
+      var controller = new AbortController();
+      var timer = timeoutMs ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
+      try {
+        var response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) {
+          throw new Error(`${url} responded with status ${response.status}`);
+        }
+        return await response.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     async function grabItems() {
       searchField.disabled = true;
       try {
         setStatus('Contacting Minecraft API...');
-        var response = await fetch(apiLink);
-        if (!response.ok) {
-          throw new Error(`API responded with status ${response.status}`);
+        var data;
+        try {
+          data = await fetchJson(apiLink, apiTimeoutMs);
+        } catch (apiError) {
+          console.warn('Minecraft API unavailable, using the saved item list:', apiError);
+          setStatus('Minecraft API unavailable, loading the saved item list...');
+          data = await fetchJson(backupLink);
         }
-
-        var data = await response.json();
         itemList = Array.isArray(data) ? data.slice(0, maxItemsLimit) : [];
 
         if (!itemList.length) {
